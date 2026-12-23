@@ -114,6 +114,13 @@ class Flmp {
             theta[i] = acos(sin_I * sin_u[i]);
             plm.emplace_back(l_max, theta[i], compute_derivatives);
         }
+        Eigen::MatrixX<double> cos_lam(l_max+1, N), sin_lam(l_max+1, N);
+        for(int i = 0; i < N; i++) {
+            for(int m = 0; m <= l_max; m++) {
+                cos_lam(m, i) = cos(m * lam[i]);
+                sin_lam(m, i) = sin(m * lam[i]); 
+            }
+        }
         // Iterate over degree and order
         std::vector<double> C(l_max + 1), S(l_max + 1);
         Eigen::VectorX<std::complex<double>> y(N);
@@ -123,7 +130,7 @@ class Flmp {
                 // Compute unit disturbing potential along great circle
                 for (i = 0; i < N; i++) {
                     Tlm[i] = plm[i].get_Plm_bar(l, m) *
-                             (cos(m * lam[i]) + sin(m * lam[i]));
+                             (cos_lam(m, i) + sin_lam(m, i));
                 }
                 // Analyse perturbing potential with FFT
                 y = rfft(Tlm);
@@ -177,9 +184,9 @@ class Flmp {
                     for (i = 0; i < N; i++) {
                         dTlm[i] =
                             plm[i].get_dPlm_bar(l, m) * dtheta_dI[i] *
-                                (cos(m * lam[i]) + sin(m * lam[i])) +
+                                (cos_lam(m, i) + sin_lam(m, i)) +
                             +plm[i].get_Plm_bar(l, m) *
-                                (-m * sin(m * lam[i]) + m * cos(m * lam[i])) *
+                                (-m * sin_lam(m, i) + m * cos_lam(m, i)) *
                                 dlam_dI[i];
                     }
                     // Analyse perturbing potential with FFT
