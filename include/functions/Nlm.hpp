@@ -48,7 +48,7 @@ class Nlm {
      * @param m Order
      * @return Global index
      */
-    int lm_idx(int l, int m) { return (l * (l + 1)) / 2 + m; };
+    int lm_idx(int l, int m) const { return (l * (l + 1)) / 2 + m; };
 
   public:
     /**
@@ -114,7 +114,7 @@ class Nlm {
      * @param l degree
      * @param m order
      */
-    double get_Nlm(int l, int m) { return _Nlm[lm_idx(l, m)]; };
+    double get_Nlm(int l, int m) const { return _Nlm[lm_idx(l, m)]; };
 };
 
 #endif //_NLM_HPP_
