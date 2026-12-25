@@ -12,6 +12,8 @@
 #include "Nlm.hpp"
 
 #include <cmath>
+#include <iostream>
+#include <memory>
 
 /**
  * @class Plm
@@ -59,7 +61,7 @@
  */
 class Plm {
     int l_max;    // Maximum degree of ALFs
-    Nlm _Nlm;     // Normalization constants
+    std::shared_ptr<Nlm> _Nlm;     // Normalization constants
     double theta; // Co-latitude
 
     double *_Plm = nullptr;  // Fully-normalized ALFs
@@ -67,13 +69,17 @@ class Plm {
     double *_ddPlm =
         nullptr; // Fully-normalized ALFs co-latitude 2nd order derivatives
 
+    // Constants for FOID recursion
+    std::shared_ptr<double[]> _a;
+    std::shared_ptr<double[]> _b;
+
     /**
      * Function that computes global index for internal data structure.
      * @param l degree
      * @param m order
      * @return Global index
      */
-    int lm_idx(int l, int m) { return (l * (l + 1)) / 2 + m; };
+    int lm_idx(int l, int m) const { return (l * (l + 1)) / 2 + m; };
 
   public:
     /**
@@ -94,23 +100,28 @@ class Plm {
      * are computed or not
      */
     Plm(int l_max, double theta, bool derivatives = false,
-        bool second_derivatives = false)
-        : l_max(l_max), _Nlm(Nlm(l_max)), theta(theta) {
+        bool second_derivatives = false, std::shared_ptr<double[]> a = nullptr, std::shared_ptr<double[]> b = nullptr, std::shared_ptr<Nlm> nlm = nullptr)
+        : l_max(l_max), _Nlm(!nlm ? std::make_shared<Nlm>(l_max) : nlm), theta(theta) {
         // Allocate ALFs
         this->_Plm = new double[((l_max + 1) * (l_max + 2)) / 2];
         // Define constants for FOID recursion
-        double *a = new double[((l_max + 1) * (l_max + 2)) / 2];
-        double *b = new double[((l_max + 1) * (l_max + 2)) / 2];
-        for (int l = 0; l <= l_max; l++) {
-            for (int m = 0; m < l; m++) {
-                a[lm_idx(l, m)] =
-                    sqrt((2 * l - 1.0) * (2 * l + 1) / ((l - m) * (l + m)));
-                b[lm_idx(l, m)] =
-                    l - m != 1
-                        ? sqrt(((2 * l + 1.0) * (l + m - 1) * (l - m - 1)) /
-                               ((l - m) * (l + m) * (2 * l - 3)))
-                        : 0;
+        if(!a || !b) {
+            _a = std::shared_ptr<double[]>(new double[(l_max + 1) * (l_max + 2) / 2]);
+            _b = std::shared_ptr<double[]>(new double[(l_max + 1) * (l_max + 2) / 2]);
+            for (int l = 0; l <= l_max; l++) {
+                for (int m = 0; m < l; m++) {
+                    _a[lm_idx(l, m)] =
+                        sqrt((2 * l - 1.0) * (2 * l + 1) / ((l - m) * (l + m)));
+                    _b[lm_idx(l, m)] =
+                        l - m != 1
+                            ? sqrt(((2 * l + 1.0) * (l + m - 1) * (l - m - 1)) /
+                                ((l - m) * (l + m) * (2 * l - 3)))
+                            : 0;
+                }
             }
+        } else {
+            _a = a;
+            _b = b;
         }
         // Define cosine, sine
         double t = cos(theta);
@@ -130,17 +141,14 @@ class Plm {
             // Now increase degree
             int l = m + 1;
             // Terms right below the diagonal
-            _Plm[lm_idx(l, m)] = a[lm_idx(l, m)] * t * _Plm[lm_idx(l - 1, m)];
+            _Plm[lm_idx(l, m)] = _a[lm_idx(l, m)] * t * _Plm[lm_idx(l - 1, m)];
             // Other terms
             for (int l = m + 2; l <= l_max; l++) {
                 _Plm[lm_idx(l, m)] =
-                    a[lm_idx(l, m)] * t * _Plm[lm_idx(l - 1, m)] -
-                    b[lm_idx(l, m)] * _Plm[lm_idx(l - 2, m)];
+                    _a[lm_idx(l, m)] * t * _Plm[lm_idx(l - 1, m)] -
+                    _b[lm_idx(l, m)] * _Plm[lm_idx(l - 2, m)];
             }
         }
-        // Delete allocated data
-        delete[] a;
-        delete[] b;
         // Compute derivatives
         if (derivatives) {
             // Allocate derivatives
@@ -219,7 +227,6 @@ class Plm {
             _ddPlm = nullptr;
         }
     };
-
     // Copy assignment operator
     Plm &operator=(const Plm &other) {
         if (this != &other) {
@@ -271,11 +278,18 @@ class Plm {
     };
 
     /**
+     * @brief Setter for fully-normalized ALF
+     * @param l degree
+     * @param m order
+     */
+    void set_Plm_bar(int l, int m, double value) { _Plm[lm_idx(l, m)] = value; };
+
+    /**
      * @brief Getter for fully-normalized ALF
      * @param l degree
      * @param m order
      */
-    double get_Plm_bar(int l, int m) { return _Plm[lm_idx(l, m)]; };
+    double get_Plm_bar(int l, int m) const { return _Plm[lm_idx(l, m)]; };
 
     /**
      * @brief Getter for unnormalized ALF
@@ -283,45 +297,76 @@ class Plm {
      * @param m order
      */
     double get_Plm(int l, int m) {
-        return _Plm[lm_idx(l, m)] / _Nlm.get_Nlm(l, m);
+        return _Plm[lm_idx(l, m)] / _Nlm->get_Nlm(l, m);
     };
+
+    /**
+     * @brief Setter for fully-normalized ALF derivative
+     * @param l degree
+     * @param m order
+     */
+    void set_dPlm_bar(int l, int m, double value) { _dPlm[lm_idx(l, m)] = value; };
 
     /**
      * @brief Getter for fully-normalized ALF derivative
      * @param l degree
      * @param m order
      */
-    double get_dPlm_bar(int l, int m) { return _dPlm[lm_idx(l, m)]; };
+    double get_dPlm_bar(int l, int m) const { return _dPlm[lm_idx(l, m)]; };
 
     /**
      * @brief Getter for unnormalized ALF derivative
      * @param l degree
      * @param m order
      */
-    double get_dPlm(int l, int m) {
-        return _dPlm[lm_idx(l, m)] / _Nlm.get_Nlm(l, m);
+    double get_dPlm(int l, int m) const {
+        return _dPlm[lm_idx(l, m)] / _Nlm->get_Nlm(l, m);
     };
+
+    /**
+     * @brief Setter for fully-normalized ALF 2nd order derivative
+     * @param l degree
+     * @param m order
+     */
+    void set_ddPlm_bar(int l, int m, double value) { _ddPlm[lm_idx(l, m)] = value; };
 
     /**
      * @brief Getter for fully-normalized ALF 2nd order derivative
      * @param l degree
      * @param m order
      */
-    double get_ddPlm_bar(int l, int m) { return _ddPlm[lm_idx(l, m)]; };
+    double get_ddPlm_bar(int l, int m) const { return _ddPlm[lm_idx(l, m)]; };
 
     /**
      * @brief Getter for unnormalized ALF derivative
      * @param l degree
      * @param m order
      */
-    double get_ddPlm(int l, int m) {
-        return _ddPlm[lm_idx(l, m)] / _Nlm.get_Nlm(l, m);
+    double get_ddPlm(int l, int m) const {
+        return _ddPlm[lm_idx(l, m)] / _Nlm->get_Nlm(l, m);
     };
 
     /**
      * @brief Getter for associated colatitude
      */
     double get_theta() const { return theta; };
+
+    /**
+     * @brief Getter for FOID constants a
+     */
+    std::shared_ptr<double[]> get_a() const { return _a; }
+
+    /**
+     * @brief Getter for FOID constants b
+     */
+    std::shared_ptr<double[]> get_b() const { return _b; }
+
+    /**
+     * @brief Getter for normalization constants
+     */
+    std::shared_ptr<Nlm> get_Nlm() const { return _Nlm; }
+
+
 };
 
 #endif // _PLM_HPP_
